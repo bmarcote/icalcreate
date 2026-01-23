@@ -15,6 +15,7 @@ authors = [
 dependencies = [
     "icalendar>=5.0.0",
     "pytz>=2023.3",
+    "types-pytz",
     "rich-argparse>=1.4.0",
 ]
 
@@ -22,7 +23,7 @@ dependencies = [
 ical = "icalcreate.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0.0", "pytest-cov>=4.0.0"]
+dev = ["pytest>=7.0.0", "pytest-cov>=4.0.0", "types-pytz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
