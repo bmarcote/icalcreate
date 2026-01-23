@@ -2,13 +2,20 @@ Metadata-Version: 2.4
 Name: icalcreate
 Version: 1.0.0
 Summary: A CLI tool to create .ics calendar files and Google Calendar links
-Author: Developer
+Author-email: Benito Marcote <marcote@jive.eu>
 License: MIT
 Requires-Python: >=3.8
 Description-Content-Type: text/markdown
+License-File: LICENSE.txt
 Requires-Dist: icalendar>=5.0.0
 Requires-Dist: pytz>=2023.3
+Requires-Dist: types-pytz
 Requires-Dist: rich-argparse>=1.4.0
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0.0; extra == "dev"
+Requires-Dist: pytest-cov>=4.0.0; extra == "dev"
+Requires-Dist: types-pytz; extra == "dev"
+Dynamic: license-file
 
 # icalcreate
 
@@ -17,7 +24,7 @@ A CLI tool to create `.ics` calendar files and Google Calendar links.
 ## Installation
 
 ```bash
-pip install -e .
+pip install icalcreate
 ```
 
 Or install dependencies directly:
@@ -29,7 +36,7 @@ pip install icalendar pytz
 ## Usage
 
 ```bash
-icalcreate -t "Event Title" --time "2024-12-25 14:00" -d 1h [options]
+ical -t "Event Title" --time "2024-12-25 14:00" -d 1h [options]
 ```
 
 ### Required Arguments
@@ -108,4 +115,4 @@ python -m icalcreate -t "Event" --time "2024-12-25 14:00" -d 1h
 
 ## License
 
-MIT
+AGPL3

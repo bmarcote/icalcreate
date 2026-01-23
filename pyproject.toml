@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "A CLI tool to create .ics calendar files and Google Calendar links"
 readme = "README.md"
 requires-python = ">=3.8"
-license = {text = "MIT"}
+license = "GPL-3.0-or-later"
 authors = [
     { name = "Benito Marcote", email = "marcote@jive.eu" }
 ]

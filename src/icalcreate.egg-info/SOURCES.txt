@@ -1,3 +1,4 @@
+LICENSE.txt
 README.md
 pyproject.toml
 src/icalcreate/__init__.py
@@ -9,3 +10,4 @@ src/icalcreate.egg-info/dependency_links.txt
 src/icalcreate.egg-info/entry_points.txt
 src/icalcreate.egg-info/requires.txt
 src/icalcreate.egg-info/top_level.txt
+tests/test_cli.py
