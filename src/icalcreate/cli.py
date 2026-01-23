@@ -210,20 +210,13 @@ def main() -> None:
 
     try:
         pytz.timezone(args.timezone)
+        start_time = parse_datetime(args.time, args.timezone)
+        duration = parse_duration(args.duration)
     except pytz.UnknownTimeZoneError:
         rprint(f"[bold red]Error: Unknown timezone '{args.timezone}'[/bold red]", file=sys.stderr)
         rprint("[red]Use standard timezone names like 'America/New_York', 'Europe/London', 'UTC'[red]",
                file=sys.stderr)
         sys.exit(1)
-
-    try:
-        start_time = parse_datetime(args.time, args.timezone)
-    except ValueError as e:
-        rprint(f"[bold red]Error: {e}[/bold red]", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        duration = parse_duration(args.duration)
     except ValueError as e:
         rprint(f"[bold red]Error: {e}[/bold red]", file=sys.stderr)
         sys.exit(1)
