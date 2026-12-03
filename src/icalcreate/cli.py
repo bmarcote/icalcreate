@@ -9,8 +9,8 @@ This module provides functionality to:
 
 import argparse
 import sys
-from datetime import datetime, timedelta
-from typing import List, Optional
+from datetime import date, datetime, timedelta
+from typing import List, Optional, Union
 from urllib.parse import urlencode
 import uuid
 from icalendar import Calendar, Event, Alarm
@@ -19,17 +19,19 @@ from rich_argparse import RichHelpFormatter
 from rich import print as rprint
 
 
-def parse_datetime(dt_string: str, timezone: str) -> datetime:
+def parse_datetime(dt_string: str, timezone: str) -> Union[datetime, date]:
     """
-    Parse a datetime string into a timezone-aware datetime object.
+    Parse a datetime string into a timezone-aware datetime object, or a date for an all-day event.
 
     Args:
         dt_string: Datetime string in formats like "YYYY-MM-DD HH:MM", "YYYY-MM-DDTHH:MM",
-                   "DD/MM/YYYY HH:MM", or "MM/DD/YYYY HH:MM".
+                   "DD/MM/YYYY HH:MM", or "MM/DD/YYYY HH:MM". A date with no time
+                   ("YYYY-MM-DD", "DD/MM/YYYY" or "MM/DD/YYYY") denotes an all-day event.
         timezone: IANA timezone name (e.g., "UTC", "America/New_York", "Europe/London").
+                  It does not apply to dates, as all-day events have no time zone.
 
     Returns:
-        A timezone-aware datetime object.
+        A timezone-aware datetime object, or a date object if dt_string has no time.
 
     Raises:
         ValueError: If the datetime string cannot be parsed in any supported format.
@@ -43,7 +45,52 @@ def parse_datetime(dt_string: str, timezone: str) -> datetime:
         except ValueError:
             continue
 
-    raise ValueError(f"Unable to parse datetime '{dt_string}'. Use format: YYYY-MM-DD HH:MM")
+    for fmt in ["%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"]:
+        try:
+            return datetime.strptime(dt_string, fmt).date()
+        except ValueError:
+            continue
+
+    raise ValueError(f"Unable to parse datetime '{dt_string}'. "
+                     "Use format: YYYY-MM-DD HH:MM, or YYYY-MM-DD for an all-day event")
+
+
+def is_all_day(start_time: Union[datetime, date]) -> bool:
+    """Return True if start_time is a date with no time, which makes the event an all-day event."""
+    return not isinstance(start_time, datetime)
+
+
+DEFAULT_DURATION = timedelta(hours=1)
+DEFAULT_ALL_DAY_DURATION = timedelta(days=1)
+
+
+def resolve_duration(start_time: Union[datetime, date], duration: Optional[timedelta]) -> timedelta:
+    """
+    Return the duration to use for an event, applying the default if none was given.
+
+    Timed events last one hour by default. All-day events last one day by default,
+    and a duration given for them must be a whole number of days.
+
+    Args:
+        start_time: Timezone-aware start datetime, or a date for an all-day event.
+        duration: Event duration, or None if it was not provided.
+
+    Returns:
+        The event duration as timedelta.
+
+    Raises:
+        ValueError: If an all-day event's duration is not a whole number of days.
+    """
+    if is_all_day(start_time):
+        if duration is None:
+            return DEFAULT_ALL_DAY_DURATION
+
+        if duration % timedelta(days=1):
+            raise ValueError("All-day events need a duration in whole days (e.g., '1d', '3d').")
+
+        return duration
+
+    return DEFAULT_DURATION if duration is None else duration
 
 
 def parse_duration(duration_string: str) -> timedelta:
@@ -98,16 +145,17 @@ def parse_alert(alert_string: str) -> timedelta:
     return parse_duration(alert_string)
 
 
-def create_ics_event(title: str, start_time: datetime, duration: timedelta, location: Optional[str] = None,
-                     notes: Optional[str] = None, url: Optional[str] = None,
+def create_ics_event(title: str, start_time: Union[datetime, date], duration: Optional[timedelta] = None,
+                     location: Optional[str] = None, notes: Optional[str] = None, url: Optional[str] = None,
                      alerts: Optional[List[timedelta]] = None) -> Calendar:
     """
     Create an iCalendar event and return it as a Calendar object.
 
     Args:
         title: Event title/summary.
-        start_time: Timezone-aware start datetime.
-        duration: Event duration as timedelta.
+        start_time: Timezone-aware start datetime, or a date for an all-day event.
+        duration: Event duration as timedelta. Defaults to one hour for timed events and
+                  one day for all-day events, which need a whole number of days.
         location: Optional event location.
         notes: Optional event description/notes.
         url: Optional URL associated with the event.
@@ -115,7 +163,11 @@ def create_ics_event(title: str, start_time: datetime, duration: timedelta, loca
 
     Returns:
         A Calendar object containing the event, ready to be serialized to .ics format.
+
+    Raises:
+        ValueError: If an all-day event's duration is not a whole number of days.
     """
+    duration = resolve_duration(start_time, duration)
     cal = Calendar()
     cal.add('prodid', '-//icalcreate//EN')
     cal.add('version', '2.0')
@@ -124,6 +176,8 @@ def create_ics_event(title: str, start_time: datetime, duration: timedelta, loca
     event = Event()
     event.add('summary', title)
     event.add('dtstart', start_time)
+    # For an all-day event both are dates (VALUE=DATE) and DTEND is exclusive (RFC 5545):
+    # a one-day event on the 25th ends on the 26th.
     event.add('dtend', start_time + duration)
     event.add('dtstamp', datetime.now(pytz.UTC))
     event.add('uid', str(uuid.uuid4()) + '@icalcreate')
@@ -148,26 +202,37 @@ def create_ics_event(title: str, start_time: datetime, duration: timedelta, loca
     return cal
 
 
-def generate_google_calendar_url(title: str, start_time: datetime, duration: timedelta,
+def generate_google_calendar_url(title: str, start_time: Union[datetime, date], duration: Optional[timedelta] = None,
                                   location: Optional[str] = None, notes: Optional[str] = None) -> str:
     """
     Generate a Google Calendar URL for creating an event.
 
     Args:
         title: Event title.
-        start_time: Timezone-aware start datetime.
-        duration: Event duration as timedelta.
+        start_time: Timezone-aware start datetime, or a date for an all-day event.
+        duration: Event duration as timedelta. Defaults to one hour for timed events and
+                  one day for all-day events, which need a whole number of days.
         location: Optional event location.
         notes: Optional event description.
 
     Returns:
         A URL string that opens Google Calendar with the event pre-filled.
+
+    Raises:
+        ValueError: If an all-day event's duration is not a whole number of days.
     """
-    end_time = start_time + duration
-    date_format = "%Y%m%dT%H%M%S"
-    start_str, end_str = start_time.strftime(date_format), end_time.strftime(date_format)
-    tz_name = start_time.tzinfo.zone if start_time.tzinfo and hasattr(start_time.tzinfo, 'zone') else "UTC"  # type: ignore
-    params = {'action': 'TEMPLATE', 'text': title, 'dates': f"{start_str}/{end_str}", 'ctz': tz_name}
+    end_time = start_time + resolve_duration(start_time, duration)
+    if is_all_day(start_time):
+        # Google Calendar takes all-day events as bare dates, with an exclusive end date as in .ics files.
+        date_format = "%Y%m%d"
+        start_str, end_str = start_time.strftime(date_format), end_time.strftime(date_format)
+        params = {'action': 'TEMPLATE', 'text': title, 'dates': f"{start_str}/{end_str}"}
+    else:
+        date_format = "%Y%m%dT%H%M%S"
+        start_str, end_str = start_time.strftime(date_format), end_time.strftime(date_format)
+        tz_name = start_time.tzinfo.zone if start_time.tzinfo and hasattr(start_time.tzinfo, 'zone') else "UTC"  # type: ignore
+        params = {'action': 'TEMPLATE', 'text': title, 'dates': f"{start_str}/{end_str}", 'ctz': tz_name}
+
     if location:
         params['location'] = location
 
@@ -191,10 +256,16 @@ def main() -> None:
   icalcreate -t "Meeting" --time "2024-12-25 14:00" -d 1h
   icalcreate -t "Conference" --time "2024-12-25 09:00" -d 2h30m -l "Room 101" -o event.ics
   icalcreate -t "Call" --time "2024-12-25 10:00" -d 30m --alert 15m --alert 5m
-  icalcreate -t "Webinar" --time "2024-12-25 15:00" -d 1h --google""")
+  icalcreate -t "Webinar" --time "2024-12-25 15:00" -d 1h --google
+  icalcreate -t "Holiday" --time "2024-12-25"
+  icalcreate -t "Trip" --time "2024-12-27" -d 3d""")
     parser.add_argument('-t', '--title', required=True, help='Event title (required)')
-    parser.add_argument('--time', required=True, help='Start time (e.g., "2024-12-25 14:00" or "2024-12-25T14:00")')
-    parser.add_argument('-d', '--duration', required=True, help='Duration (e.g., "1h", "30m", "1h30m", "90")')
+    parser.add_argument('--time', required=True,
+                        help='Start time (e.g., "2024-12-25 14:00" or "2024-12-25T14:00"). '
+                             'Give only a date (e.g., "2024-12-25") for an all-day event')
+    parser.add_argument('-d', '--duration',
+                        help='Duration (e.g., "1h", "30m", "1h30m", "90", "2d"). Default: 1h, or 1d for '
+                             'all-day events, which need whole days')
     parser.add_argument('-l', '--location', help='Event location')
     parser.add_argument('-n', '--notes', help='Event notes/description')
     parser.add_argument('-u', '--url', help='Event URL')
@@ -211,7 +282,8 @@ def main() -> None:
     try:
         pytz.timezone(args.timezone)
         start_time = parse_datetime(args.time, args.timezone)
-        duration = parse_duration(args.duration)
+        duration = resolve_duration(start_time,
+                                    parse_duration(args.duration) if args.duration is not None else None)
     except pytz.UnknownTimeZoneError:
         rprint(f"[bold red]Error: Unknown timezone '{args.timezone}'[/bold red]", file=sys.stderr)
         rprint("[red]Use standard timezone names like 'America/New_York', 'Europe/London', 'UTC'[red]",
@@ -250,8 +322,11 @@ def main() -> None:
     if not args.silent:
         rprint(f"[bold]Calendar event created:[/bold] {output_file}")
         rprint(f"[bold]  Title:[/bold] {args.title}")
-        rprint(f"[bold]  Start:[/bold] {start_time.strftime('%Y-%m-%d %H:%M %Z')}")
-        rprint(f"[bold]  Duration:[/bold] {args.duration}")
+        if is_all_day(start_time):
+            rprint(f"[bold]  Start:[/bold] {start_time.strftime('%Y-%m-%d')} (all day)")
+        else:
+            rprint(f"[bold]  Start:[/bold] {start_time.strftime('%Y-%m-%d %H:%M %Z')}")
+        rprint(f"[bold]  Duration:[/bold] {args.duration or ('1d' if is_all_day(start_time) else '1h')}")
         if args.location:
             rprint(f"[bold]  Location:[/bold] {args.location}")
         if args.notes:

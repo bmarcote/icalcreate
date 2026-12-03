@@ -3,14 +3,15 @@
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 import pytest
 import pytz
 from icalendar import Calendar
 
 from icalcreate.cli import (
-    parse_datetime, parse_duration, parse_alert, create_ics_event, generate_google_calendar_url
+    parse_datetime, parse_duration, parse_alert, create_ics_event, generate_google_calendar_url,
+    is_all_day, resolve_duration
 )
 
 
@@ -52,9 +53,17 @@ class TestParseDatetime:
         ny_result = parse_datetime("2024-12-25 14:00", "America/New_York")
         assert utc_result.utcoffset() != ny_result.utcoffset()
 
+    @pytest.mark.parametrize("date_string", ["2024-12-25", "25/12/2024", "12/25/2024"])
+    def test_parse_datetime_date_only_returns_date(self, date_string):
+        """Test that a date with no time is parsed as a date (an all-day event), whatever the timezone."""
+        for timezone in ("UTC", "America/New_York", "Asia/Tokyo"):
+            result = parse_datetime(date_string, timezone)
+            assert result == date(2024, 12, 25)
+            assert not isinstance(result, datetime)
+
     @pytest.mark.parametrize("invalid_dt", [
         "invalid", "2024-13-25 14:00", "2024-12-32 14:00", "2024/12/25 14:00",
-        "25-12-2024 14:00", "14:00 2024-12-25", "", "2024-12-25"
+        "25-12-2024 14:00", "14:00 2024-12-25", "", "2024-13-25", "2024-12-32", "2024/12/25", "32/12/2024"
     ])
     def test_parse_datetime_invalid_formats(self, invalid_dt):
         """Test that invalid datetime formats raise ValueError."""
@@ -174,6 +183,13 @@ class TestCreateIcsEvent:
         assert "URL:https://meet.example.com" in ics_data
         assert ics_data.count("BEGIN:VALARM") == 2
 
+    def test_create_event_default_duration_one_hour(self, sample_datetime_ny):
+        """Test that a timed event without duration lasts one hour."""
+        cal = create_ics_event("Test", sample_datetime_ny)
+        event = list(cal.walk('VEVENT'))[0]
+        assert event.get('dtstart').dt == sample_datetime_ny
+        assert event.get('dtend').dt - event.get('dtstart').dt == timedelta(hours=1)
+
     def test_create_event_dtstart_dtend_correct(self, sample_datetime_utc):
         """Test that DTSTART and DTEND are correctly set based on duration."""
         duration = timedelta(hours=2, minutes=30)
@@ -263,6 +279,13 @@ class TestGenerateGoogleCalendarUrl:
         assert len(start) == 15 and 'T' in start
         assert len(end) == 15 and 'T' in end
 
+    def test_google_url_default_duration_one_hour(self, sample_datetime_ny):
+        """Test that a timed event without duration lasts one hour in the Google Calendar URL."""
+        url = generate_google_calendar_url("Test", sample_datetime_ny)
+        params = parse_qs(urlparse(url).query)
+        assert params['dates'][0] == '20241225T140000/20241225T150000'
+        assert params['ctz'][0] == 'America/New_York'
+
     def test_google_url_timezone_utc(self, sample_datetime_utc, sample_duration_1h):
         """Test Google Calendar URL includes correct timezone for UTC."""
         url = generate_google_calendar_url("Test", sample_datetime_utc, sample_duration_1h)
@@ -281,6 +304,114 @@ class TestGenerateGoogleCalendarUrl:
         assert "Q%26A" in url or "Q&A" in url
         params = parse_qs(urlparse(url).query)
         assert params['text'][0] == 'Q&A Session'
+
+
+class TestAllDayEvents:
+    """Tests for all-day events, which are created when the start has a date but no time."""
+
+    def test_is_all_day(self, sample_datetime_utc):
+        """Test that only a bare date counts as all-day, although datetime is a subclass of date."""
+        assert is_all_day(date(2024, 12, 25))
+        assert not is_all_day(sample_datetime_utc)
+
+    def test_resolve_duration_all_day_defaults_to_one_day(self):
+        """Test that an all-day event without duration lasts one day."""
+        assert resolve_duration(date(2024, 12, 25), None) == timedelta(days=1)
+
+    @pytest.mark.parametrize("duration", [timedelta(days=1), timedelta(days=3), timedelta(hours=48)])
+    def test_resolve_duration_all_day_whole_days(self, duration):
+        """Test that an all-day event keeps a duration given in whole days."""
+        assert resolve_duration(date(2024, 12, 25), duration) == duration
+
+    @pytest.mark.parametrize("duration", [timedelta(hours=2), timedelta(minutes=90), timedelta(days=1, hours=12)])
+    def test_resolve_duration_all_day_rejects_partial_days(self, duration):
+        """Test that an all-day event rejects durations that are not whole days."""
+        with pytest.raises(ValueError, match="whole days"):
+            resolve_duration(date(2024, 12, 25), duration)
+
+    def test_resolve_duration_timed_event(self, sample_datetime_utc):
+        """Test that a timed event defaults to one hour and keeps any duration given, even partial days."""
+        assert resolve_duration(sample_datetime_utc, None) == timedelta(hours=1)
+        assert resolve_duration(sample_datetime_utc, timedelta(minutes=90)) == timedelta(minutes=90)
+
+    def test_create_all_day_event_default_one_day(self):
+        """Test that a one-day event uses DATE values, ending (exclusively) on the next day."""
+        cal = create_ics_event("Holiday", date(2024, 12, 25))
+        ics_data = cal.to_ical().decode('utf-8')
+        assert "DTSTART;VALUE=DATE:20241225" in ics_data
+        assert "DTEND;VALUE=DATE:20241226" in ics_data
+        event = list(cal.walk('VEVENT'))[0]
+        assert event.get('dtstart').dt == date(2024, 12, 25)
+        assert event.get('dtend').dt == date(2024, 12, 26)
+
+    def test_create_all_day_event_multiple_days(self):
+        """Test that an all-day event spans the given number of days."""
+        cal = create_ics_event("Trip", date(2024, 12, 30), timedelta(days=3))
+        event = list(cal.walk('VEVENT'))[0]
+        assert event.get('dtstart').dt == date(2024, 12, 30)
+        assert event.get('dtend').dt == date(2025, 1, 2)
+
+    def test_create_all_day_event_with_alerts(self):
+        """Test that alerts are added to all-day events."""
+        cal = create_ics_event("Holiday", date(2024, 12, 25), alerts=[timedelta(days=1)])
+        assert len(list(cal.walk('VALARM'))) == 1
+
+    def test_create_all_day_event_partial_day_raises(self):
+        """Test that create_ics_event rejects an all-day event lasting a fraction of a day."""
+        with pytest.raises(ValueError, match="whole days"):
+            create_ics_event("Holiday", date(2024, 12, 25), timedelta(hours=2))
+
+    def test_google_url_all_day_default_one_day(self):
+        """Test that the Google Calendar URL uses bare dates, with an exclusive end, and no timezone."""
+        url = generate_google_calendar_url("Holiday", date(2024, 12, 25))
+        params = parse_qs(urlparse(url).query)
+        assert params['dates'][0] == '20241225/20241226'
+        assert 'ctz' not in params
+
+    def test_google_url_all_day_multiple_days(self):
+        """Test the Google Calendar URL of an all-day event lasting several days."""
+        url = generate_google_calendar_url("Trip", date(2024, 12, 30), timedelta(days=3), location="Alps")
+        params = parse_qs(urlparse(url).query)
+        assert params['dates'][0] == '20241230/20250102'
+        assert params['location'][0] == 'Alps'
+
+    @pytest.mark.parametrize("time_format", ["2024-12-25", "25/12/2024", "12/25/2024"])
+    def test_cli_all_day_event_without_duration(self, temp_output_dir, time_format):
+        """Test that the CLI creates a one-day all-day event when only a date is given."""
+        output_file = os.path.join(temp_output_dir, "test.ics")
+        result = subprocess.run([
+            sys.executable, "-m", "icalcreate", "-t", "Holiday", "--time", time_format, "-o", output_file
+        ], capture_output=True, text=True)
+        assert result.returncode == 0, f"CLI failed: {result.stderr}"
+        assert "all day" in result.stdout
+        with open(output_file, 'rb') as f:
+            event = list(Calendar.from_ical(f.read()).walk('VEVENT'))[0]
+        assert event.get('dtstart').dt == date(2024, 12, 25)
+        assert event.get('dtend').dt == date(2024, 12, 26)
+
+    def test_cli_all_day_event_with_duration(self, temp_output_dir):
+        """Test that the CLI creates a multi-day all-day event."""
+        output_file = os.path.join(temp_output_dir, "test.ics")
+        result = subprocess.run([
+            sys.executable, "-m", "icalcreate", "-t", "Trip", "--time", "2024-12-25", "-d", "3d",
+            "-z", "Europe/Madrid", "--google", "-o", output_file
+        ], capture_output=True, text=True)
+        assert result.returncode == 0, f"CLI failed: {result.stderr}"
+        assert "calendar.google.com" in result.stdout
+        with open(output_file, 'rb') as f:
+            event = list(Calendar.from_ical(f.read()).walk('VEVENT'))[0]
+        assert event.get('dtstart').dt == date(2024, 12, 25)
+        assert event.get('dtend').dt == date(2024, 12, 28)
+
+    def test_cli_all_day_event_partial_day_duration_fails(self, temp_output_dir):
+        """Test that the CLI rejects an all-day event with a duration that is not whole days."""
+        output_file = os.path.join(temp_output_dir, "test.ics")
+        result = subprocess.run([
+            sys.executable, "-m", "icalcreate", "-t", "Holiday", "--time", "2024-12-25", "-d", "2h", "-o", output_file
+        ], capture_output=True, text=True)
+        assert result.returncode != 0
+        assert "whole days" in result.stderr
+        assert not os.path.exists(output_file)
 
 
 class TestCLIIntegration:
@@ -450,6 +581,20 @@ class TestCLIIntegration:
             "-t", "Meeting", "--time", "2024-12-25 14:00", "-d", "invalid", "-o", output_file
         ], capture_output=True, text=True)
         assert result.returncode != 0
+
+    def test_cli_default_duration_one_hour(self, temp_output_dir):
+        """Test that the CLI creates a one-hour event when no duration is given."""
+        output_file = os.path.join(temp_output_dir, "test.ics")
+        result = subprocess.run([
+            sys.executable, "-m", "icalcreate", "-t", "Meeting", "--time", "2024-12-25 14:00",
+            "-z", "Europe/Madrid", "-o", output_file
+        ], capture_output=True, text=True)
+        assert result.returncode == 0, f"CLI failed: {result.stderr}"
+        assert "Duration: 1h" in result.stdout
+        with open(output_file, 'rb') as f:
+            event = list(Calendar.from_ical(f.read()).walk('VEVENT'))[0]
+        assert event.get('dtstart').dt.hour == 14
+        assert event.get('dtend').dt - event.get('dtstart').dt == timedelta(hours=1)
 
     def test_cli_default_output_filename(self, temp_output_dir):
         """Test CLI creates file with title-based name when -o not specified."""

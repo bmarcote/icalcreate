@@ -17,21 +17,23 @@ pip install icalendar pytz
 ## Usage
 
 ```bash
-ical -t "Event Title" --time "2024-12-25 14:00" -d 1h [options]
+ical -t "Event Title" --time "2024-12-25 14:00" [-d 1h] [options]
 ```
+
+If no duration is given, events last one hour (all-day events, one day).
 
 ### Required Arguments
 
 | Argument | Description |
 |----------|-------------|
 | `-t, --title` | Event title |
-| `--time` | Start time (e.g., "2024-12-25 14:00") |
-| `-d, --duration` | Duration (e.g., "1h", "30m", "1h30m") |
+| `--time` | Start time (e.g., "2024-12-25 14:00"), or only a date (e.g., "2024-12-25") for an [all-day event](#all-day-events) |
 
 ### Optional Arguments
 
 | Argument | Description |
 |----------|-------------|
+| `-d, --duration` | Duration (e.g., "1h", "30m", "1h30m"). Default: 1h, or 1 day for [all-day events](#all-day-events) |
 | `-l, --location` | Event location |
 | `-n, --notes` | Event notes/description |
 | `-u, --url` | Event URL |
@@ -65,6 +67,13 @@ icalcreate -t "Webinar" --time "2024-12-25 15:00" -d 1h \
     -z "America/New_York"
 ```
 
+### All-day event
+Give a date without a time to create an all-day event. It lasts one day unless a duration is given:
+```bash
+icalcreate -t "Holiday" --time "2024-12-25"
+icalcreate -t "Trip" --time "2024-12-27" -d 3d
+```
+
 ### Generate Google Calendar link
 ```bash
 icalcreate -t "Quick Sync" --time "2024-12-25 11:00" -d 15m --google
@@ -77,6 +86,15 @@ icalcreate -t "Quick Sync" --time "2024-12-25 11:00" -d 15m --google
 - `1h30m` - 1 hour 30 minutes
 - `2d` - 2 days
 - `90` - 90 minutes (plain number)
+
+## All-Day Events
+
+When `--time` holds only a date (`YYYY-MM-DD`, `DD/MM/YYYY` or `MM/DD/YYYY`), the event is an all-day event:
+
+- The duration is optional and defaults to one day. If given, it must be a whole number of days (e.g. `1d`, `3d`, `48h`).
+- The time zone (`-z`) does not apply: the event covers the same dates in every time zone.
+- As the iCalendar format requires, the end date in the `.ics` file is exclusive: a one-day event on 2024-12-25 is
+  written with `DTSTART;VALUE=DATE:20241225` and `DTEND;VALUE=DATE:20241226`, and calendars show it on the 25th only.
 
 ## Time Zones
 
